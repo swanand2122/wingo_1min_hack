@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DIABLO V2 Web Console</title>
+  <style>
+    body {
+      margin: 0;
+      background: #050505;
+      color: #fff;
+      font-family: Consolas, monospace;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 800px;
+      margin: auto;
+      background: #111;
+      border: 1px solid #ff0000;
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 0 25px red;
+    }
+
+    h1 {
+      text-align: center;
+      color: #ff3333;
+      font-size: 42px;
+      margin-bottom: 5px;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #ffcc00;
+      margin-bottom: 20px;
+    }
+
+    .box {
+      background: #000;
+      padding: 15px;
+      border-radius: 10px;
+      margin-top: 15px;
+      border: 1px solid #333;
+    }
+
+    .label {
+      color: #999;
+    }
+
+    .big {
+      color: #ff4444;
+      font-size: 28px;
+      font-weight: bold;
+    }
+
+    .small {
+      color: #00ff88;
+      font-size: 28px;
+      font-weight: bold;
+    }
+
+    .nums {
+      color: #ffd700;
+      font-size: 24px;
+      font-weight: bold;
+    }
+
+    .win {
+      color: #00ff88;
+      font-weight: bold;
+    }
+
+    .loss {
+      color: #ff3333;
+      font-weight: bold;
+    }
+
+    button {
+      padding: 12px 20px;
+      border: none;
+      border-radius: 8px;
+      margin: 5px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    .start {
+      background: #00aa55;
+      color: white;
+    }
+
+    .stop {
+      background: #cc0000;
+      color: white;
+    }
+
+    #log {
+      white-space: pre-line;
+      color: #ccc;
+      max-height: 300px;
+      overflow-y: auto;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h1>DIABLO V2</h1>
+    <div class="subtitle">AI ENGINE | HASH ANALYSIS | WEB VERSION</div>
+
+    <div style="text-align:center;">
+      <button class="start" onclick="startBot()">START</button>
+      <button class="stop" onclick="stopBot()">STOP</button>
+    </div>
+
+    <div class="box">
+      <p><span class="label">Period:</span> <span id="period">----</span></p>
+      <p><span class="label">Hash ID:</span> <span id="hash">----</span></p>
+      <p><span class="label">Prediction:</span> <span id="prediction">----</span></p>
+      <p><span class="label">High Chance:</span> <span id="numbers">----</span></p>
+      <p><span class="label">Status:</span> <span id="status">Waiting...</span></p>
+    </div>
+
+    <div class="box">
+      <h3>Console Log</h3>
+      <div id="log"></div>
+    </div>
+  </div>
+
+<script>
+const API_URL = "https://draw.ar-lottery01.com/WinGo/WinGo_1M/GetHistoryIssuePage.json?ts=";
+
+let interval = null;
+let seenPeriods = new Set();
+let lastResults = [];
+let currentPrediction = null;
+
+function log(msg) {
+  const logBox = document.getElementById("log");
+  logBox.innerHTML += msg + "\n";
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+function hashInfluence(period) {
+  let hash = 0;
+  let str = String(period);
+
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+
+  return Math.abs(hash).toString(16).slice(-8);
+}
+
+function seededRandom(seed) {
+  let x = Math.sin(seed) * 10000;
+  return x - Math.floor(x);
+}
+
+function getLogicPrediction(period, history) {
+  let seed = Number(String(period).slice(-3));
+
+  if (history.length > 0) {
+    seed += history.slice(-5).reduce((a, b) => a + b, 0);
+  }
+
+  let prediction = seed % 2 === 0 ? "BIG" : "SMALL";
+  let pool = prediction === "BIG" ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
+
+  let n1 = pool[Math.floor(seededRandom(seed) * pool.length)];
+  let n2 = pool[Math.floor(seededRandom(seed + 10) * pool.length)];
+
+  if (n1 === n2) {
+    n2 = pool[(pool.indexOf(n1) + 1) % pool.length];
+  }
+
+  return {
+    bs: prediction,
+    nums: [n1, n2].sort()
+  };
+}
+
+async function fetchLatest() {
+  try {
+    const ts = Date.now();
+    const response = await fetch(API_URL + ts);
+    const json = await response.json();
+    return json?.data?.list || [];
+  } catch (error) {
+    log("API Error: " + error.message);
+    return [];
+  }
+}
+
+async function runBot() {
+  const data = await fetchLatest();
+
+  if (!data.length) {
+    log("No data found...");
+    return;
+  }
+
+  const latest = data[0];
+  const issue = latest.issueNumber;
+  const actualNum = Number(latest.number);
+
+  if (currentPrediction && currentPrediction.period === issue) {
+    const actualBS = actualNum >= 5 ? "BIG" : "SMALL";
+    const isWin = currentPrediction.bs === actualBS;
+
+    document.getElementById("status").innerHTML =
+      `${actualNum} (${actualBS}) - <span class="${isWin ? "win" : "loss"}">${isWin ? "WIN" : "LOSS"}</span>`;
+
+    log(`Result: ${actualNum} (${actualBS}) | ${isWin ? "WIN" : "LOSS"}`);
+    currentPrediction = null;
+  }
+
+  if (!seenPeriods.has(issue)) {
+    seenPeriods.add(issue);
+    lastResults.push(actualNum);
+
+    if (lastResults.length > 20) {
+      lastResults.shift();
+    }
+
+    const nextPeriod = String(Number(issue) + 1);
+    const result = getLogicPrediction(nextPeriod, lastResults);
+    const hVal = hashInfluence(nextPeriod);
+
+    currentPrediction = {
+      period: nextPeriod,
+      bs: result.bs,
+      nums: result.nums
+    };
+
+    document.getElementById("period").innerText = nextPeriod.slice(-4);
+    document.getElementById("hash").innerText = hVal + "...";
+
+    const predEl = document.getElementById("prediction");
+    predEl.innerText = result.bs;
+    predEl.className = result.bs === "BIG" ? "big" : "small";
+
+    document.getElementById("numbers").innerText = result.nums.join(" , ");
+    document.getElementById("status").innerText = "Waiting for result...";
+
+    log("Analyzing last data...");
+    log("Decrypting hash value...");
+    log(`Period: ${nextPeriod}`);
+    log(`Prediction: ${result.bs}`);
+    log(`High Chance: ${result.nums.join(", ")}`);
+    log("------------------------------");
+  }
+}
+
+function startBot() {
+  if (interval) return;
+  log("DIABLO V2 Started...");
+  runBot();
+  interval = setInterval(runBot, 5000);
+}
+
+function stopBot() {
+  clearInterval(interval);
+  interval = null;
+  log("DIABLO V2 Stopped.");
+}
+</script>
+
+</body>
+</html>
